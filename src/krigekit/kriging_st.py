@@ -113,6 +113,7 @@ _st_create     = _status_cfun("krige_st_create",     [_ptr_int64])
 _st_destroy    = _status_cfun("krige_st_destroy",    [_ptr_int64])
 _st_initialize = _status_cfun("krige_st_initialize", [
     ctypes.c_int64,
+    _c_int,                                 # ndim (new)
     _c_int, _c_int, _c_int, _c_int,        # nvar ndrift unbias nsim
     _c_int, _c_int, _c_int, _c_int,         # aniso_search weight_corr use_old store_weight
     _c_int, _c_int, _c_int, _c_int,        # cross_val write_mat neglect_err verbose
@@ -157,11 +158,11 @@ _st_set_vgm_joint_sills = _status_cfun("krige_st_set_vgm_joint_sills", [
     ctypes.c_int64, _c_int, _c_int, _c_int, _ptr_dbl,
 ])
 _st_set_grid = _status_cfun("krige_st_set_grid", [
-    ctypes.c_int64, _c_int, _ptr_dbl, _ptr_dbl, _ptr_dbl, _ptr_dbl,
+    ctypes.c_int64, _c_int, _c_int, _ptr_dbl, _ptr_dbl, _ptr_dbl, _ptr_dbl,
 ])
 _st_set_grid_block = _status_cfun("krige_st_set_grid_block", [
-    ctypes.c_int64, _c_int,          # nblocks
-    _ptr_dbl, _ptr_dbl,              # coord[3,nblocks], time[nblocks]
+    ctypes.c_int64, _c_int, _c_int,  # nblocks, ndim_c (new)
+    _ptr_dbl, _ptr_dbl,              # coord[ndim_c,nblocks], time[nblocks]
     _ptr_int, _c_int,                # nblockpnt[nblocks], npnts_total
     _ptr_dbl, _ptr_dbl, _ptr_dbl,   # blockcoord, blocktime, pointweight
     _ptr_dbl, _ptr_dbl,              # rangescale, localnugget
@@ -314,6 +315,7 @@ class SpaceTimeKriging:
 
     def __init__(
         self,
+        ndim: int = 3,
         nvar: int = 1,
         ndrift: int = 0,
         unbias: int = 1,
@@ -342,6 +344,7 @@ class SpaceTimeKriging:
 
         _st_initialize(
             _h(self._handle),
+            _c_int(ndim),
             _c_int(nvar), _c_int(ndrift), _c_int(unbias), _c_int(nsim),
             _c_int(int(anisotropic_search)), _c_int(int(weight_correction)),
             _c_int(int(use_old_weight)),     _c_int(int(store_weight)),
@@ -356,7 +359,7 @@ class SpaceTimeKriging:
         self.ndrift = ndrift
         self.nsim   = nsim
         self.verbose = verbose
-        self.ndim   = None   # set on first set_obs call (2 or 3)
+        self.ndim   = ndim
         self._nobs = [0 for _ in range(nvar)]
 
     # ------------------------------------------------------------------
@@ -731,7 +734,8 @@ class SpaceTimeKriging:
         rs_f    = _farray(rangescale  if rangescale  is not None else np.ones(ngrid))
         ln_f    = _farray(localnugget if localnugget is not None else np.zeros(ngrid))
 
-        _st_set_grid(_h(self._handle), _c_int(ngrid),
+        ndim_c  = coord_f.shape[0]
+        _st_set_grid(_h(self._handle), _c_int(ngrid), _c_int(ndim_c),
                      _dptr(coord_f), _dptr(time_f), _dptr(rs_f), _dptr(ln_f))
 
     # ------------------------------------------------------------------
@@ -1085,7 +1089,8 @@ def spacetime_kriging(
     estimate : (ngrid,)
     variance : (ngrid,)
     """
-    k = SpaceTimeKriging(nvar=1)
+    ndim = obs_coord.shape[1] - 1
+    k = SpaceTimeKriging(ndim=ndim, nvar=1)
     k.set_st_model(model=model, transform=transform, at=at,
                    time_nugget=time_nugget, time_sill=time_sill, k_ps=k_ps)
     k.set_obs(ivar=1, coord=obs_coord, value=obs_value)
@@ -1142,7 +1147,8 @@ def spacetime_cokriging(
     variance : (ngrid,)
     """
     nvar = len(obs_coords)
-    k = SpaceTimeKriging(nvar=nvar)
+    ndim = obs_coords[0].shape[1] - 1
+    k = SpaceTimeKriging(ndim=ndim, nvar=nvar)
     k.set_st_model(model=model, transform=transform, at=at,
                    time_nugget=time_nugget, time_sill=time_sill)
 

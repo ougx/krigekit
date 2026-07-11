@@ -170,7 +170,8 @@ contains
     !   ct is isotropic in time: a_major = a_minor1 = a_minor2 = at_k.
     !   cov_lag([|dt|, 0, 0]) = ct_sill * corefunc(|dt| / at_k).
     lag_t = [abs(lags(self%ndim+1)), 0.0, 0.0]
-    lag_s = lags(1:self%ndim)
+    lag_s = 0.0
+    lag_s(1:self%ndim) = lags(1:self%ndim)
     dt    = lags(self%ndim+1)
     select case (self%model)
 
@@ -232,7 +233,8 @@ contains
 
     !-- Temporal lag as a 1D spatial vector (ct%ndim=1).
     lag_t = [abs(lags(self%ndim+1)), 0.0, 0.0]
-    lag_s = lags(1:self%ndim)
+    lag_s = 0.0
+    lag_s(1:self%ndim) = lags(1:self%ndim)
     dt    = lags(self%ndim+1)
 
     select case (self%model)

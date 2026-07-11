@@ -673,3 +673,71 @@ class TestSGSIM:
         del k
         sims = np.asarray(sims).reshape(15, -1)[:, 0]
         assert np.all(np.isfinite(sims)), "co-located space-time conditioning produced NaN/Inf"
+
+
+# ===========================================================================
+class TestDimensionFlexibility:
+
+    def test_spacetime_kriging_2d_spatial(self, rng):
+        """Verify that 2D spatial + time data works end-to-end."""
+        nobs = 30
+        ngrid = 10
+        
+        # 2D space + 1D time: coord shape (nobs, 3) -> x, y, t
+        obs_space = rng.uniform([0, 0], [1000, 1000], size=(nobs, 2))
+        obs_time = rng.uniform(0, 50, size=nobs)
+        obs_coord = np.column_stack([obs_space, obs_time])
+        obs_value = np.sin(obs_space[:, 0] / 200) + rng.normal(0, 0.1, nobs)
+        
+        grid_space = rng.uniform([0, 0], [1000, 1000], size=(ngrid, 2))
+        grid_time = rng.uniform(0, 50, size=ngrid)
+        
+        # Initialize with ndim=2
+        k = SpaceTimeKriging(ndim=2, nvar=1, neglect_error=True)
+        k.set_st_model("sum_metric", "linear", at=10.0)
+        k.set_obs(ivar=1, coord=obs_coord, value=obs_value)
+        
+        # vgm with major and minor1 only (or minor2 defaults to minor1)
+        k.set_vgm(1, 1, vtype="sph", nugget=0, sill=0.8, a_major=500, a_minor1=300)
+        k.set_vgm_temporal(1, 1, vtype="exp", nugget=0, sill=0.5, at_k=10.0)
+        k.set_vgm_joint_sills(1, 1, 0.3)
+        
+        k.set_grid(grid_space, grid_time)
+        k.set_search(1, nmax=10)
+        k.solve()
+        
+        est, var = k.get_results()
+        assert est.shape == (ngrid,)
+        assert var.shape == (ngrid,)
+        assert np.all(np.isfinite(est))
+        assert np.all(var >= 0)
+
+    def test_spacetime_kriging_helper_2d_spatial(self, rng):
+        """Verify that the one-shot spacetime_kriging helper works for 2D spatial data."""
+        nobs = 30
+        ngrid = 10
+        obs_space = rng.uniform([0, 0], [1000, 1000], size=(nobs, 2))
+        obs_time = rng.uniform(0, 50, size=nobs)
+        obs_coord = np.column_stack([obs_space, obs_time])
+        obs_value = np.sin(obs_space[:, 0] / 200) + rng.normal(0, 0.1, nobs)
+        
+        grid_space = rng.uniform([0, 0], [1000, 1000], size=(ngrid, 2))
+        grid_time = rng.uniform(0, 50, size=ngrid)
+        
+        spatial_spec = dict(vtype="sph", nugget=0, sill=0.8, a_major=500, a_minor1=300)
+        temporal_spec = dict(vtype="exp", nugget=0, sill=0.5, at_k=10.0)
+        
+        est, var = spacetime_kriging(
+            obs_coord=obs_coord,
+            obs_value=obs_value,
+            grid_coord=grid_space,
+            grid_time=grid_time,
+            spatial_spec=spatial_spec,
+            temporal_spec=temporal_spec,
+            joint_sills=[0.3],
+            at=10.0
+        )
+        assert est.shape == (ngrid,)
+        assert var.shape == (ngrid,)
+        assert np.all(np.isfinite(est))
+        assert np.all(var >= 0)

@@ -78,14 +78,14 @@ contains
   ! krige_st_initialize — ST-specific: always ndim=3; no varying_vgm/std_ck/pf_cache
   !=============================================================================
   integer(c_int) function krige_st_initialize(handle, &
-      nvar, ndrift, unbias, nsim, &
+      ndim, nvar, ndrift, unbias, nsim, &
       anisotropic_search, weight_correction, use_old_weight, &
       store_weight, cross_validation, write_mat, neglect_error, verbose, &
       weight_file, bounds, seed) &
       bind(C, name='krige_st_initialize') result(ierr)
 
     integer(c_intptr_t), intent(in), value :: handle
-    integer(c_int),      intent(in), value :: nvar, ndrift, unbias, nsim, seed
+    integer(c_int),      intent(in), value :: ndim, nvar, ndrift, unbias, nsim, seed
     integer(c_int),      intent(in), value :: anisotropic_search, weight_correction
     integer(c_int),      intent(in), value :: use_old_weight, store_weight
     integer(c_int),      intent(in), value :: cross_validation, write_mat, neglect_error, verbose
@@ -103,7 +103,7 @@ contains
     fbounds = real(bounds)
 
     call obj%initialize( &
-      ndim               = 3, &
+      ndim               = int(ndim), &
       nvar               = int(nvar), &
       ndrift             = int(ndrift), &
       unbias             = int(unbias), &
@@ -327,63 +327,60 @@ contains
   end function krige_st_set_vgm_joint_sills
 
   !=============================================================================
-  ! Grid setup (ST-specific: coord(3,n) + separate time(n) array)
-  !=============================================================================
-
-  integer(c_int) function krige_st_set_grid(handle, ngrid, coord, time, rangescale, localnugget) &
+  integer(c_int) function krige_st_set_grid(handle, ngrid, ndim_c, coord, time, rangescale, localnugget) &
       bind(C, name='krige_st_set_grid') result(ierr)
     integer(c_intptr_t), intent(in), value :: handle
-    integer(c_int),      intent(in), value :: ngrid
-    real(c_double),      intent(in)        :: coord(3, ngrid)
+    integer(c_int),      intent(in), value :: ngrid, ndim_c
+    real(c_double),      intent(in)        :: coord(ndim_c, ngrid)
     real(c_double),      intent(in)        :: time(ngrid)
     real(c_double),      intent(in)        :: rangescale(ngrid)
     real(c_double),      intent(in)        :: localnugget(ngrid)
     type(t_kriging_st), pointer :: obj
-    real, allocatable :: coord4(:,:)
+    real, allocatable :: coord_nlag(:,:)
     call kriging_clear_error()
     call get_obj(handle, obj)
     if (kriging_failed()) then
       ierr = int(kriging_ierr(), c_int)
       return
     end if
-    allocate(coord4(4, ngrid))
-    coord4(1:3, :) = real(coord)
-    coord4(4, :)   = real(time)
-    call obj%set_grid_point(coord4, rangescale=real(rangescale), &
+    allocate(coord_nlag(ndim_c + 1, ngrid))
+    coord_nlag(1:ndim_c, :) = real(coord)
+    coord_nlag(ndim_c + 1, :) = real(time)
+    call obj%set_grid_point(coord_nlag, rangescale=real(rangescale), &
       localnugget=real(localnugget), value_fill=0.0, variance_fill=0.0)
     ierr = int(kriging_ierr(), c_int)
   end function krige_st_set_grid
 
-  integer(c_int) function krige_st_set_grid_block(handle, nblocks, coord, time, &
+  integer(c_int) function krige_st_set_grid_block(handle, nblocks, ndim_c, coord, time, &
       nblockpnt, npnts_total, blockcoord, blocktime, pointweight, &
       rangescale, localnugget) &
       bind(C, name='krige_st_set_grid_block') result(ierr)
     integer(c_intptr_t), intent(in), value :: handle
-    integer(c_int),      intent(in), value :: nblocks, npnts_total
-    real(c_double),      intent(in)        :: coord(3, nblocks)
+    integer(c_int),      intent(in), value :: nblocks, ndim_c, npnts_total
+    real(c_double),      intent(in)        :: coord(ndim_c, nblocks)
     real(c_double),      intent(in)        :: time(nblocks)
     integer(c_int),      intent(in)        :: nblockpnt(nblocks)
-    real(c_double),      intent(in)        :: blockcoord(3, npnts_total)
+    real(c_double),      intent(in)        :: blockcoord(ndim_c, npnts_total)
     real(c_double),      intent(in)        :: blocktime(npnts_total)
     real(c_double),      intent(in)        :: pointweight(npnts_total)
     real(c_double),      intent(in)        :: rangescale(nblocks)
     real(c_double),      intent(in)        :: localnugget(nblocks)
     type(t_kriging_st), pointer :: obj
-    real, allocatable :: coord4(:,:), blockcoord4(:,:)
+    real, allocatable :: coord_nlag(:,:), blockcoord_nlag(:,:)
     call kriging_clear_error()
     call get_obj(handle, obj)
     if (kriging_failed()) then
       ierr = int(kriging_ierr(), c_int)
       return
     end if
-    allocate(coord4(4, nblocks))
-    coord4(1:3, :) = real(coord)
-    coord4(4, :)   = real(time)
-    allocate(blockcoord4(4, npnts_total))
-    blockcoord4(1:3, :) = real(blockcoord)
-    blockcoord4(4, :)   = real(blocktime)
+    allocate(coord_nlag(ndim_c + 1, nblocks))
+    coord_nlag(1:ndim_c, :) = real(coord)
+    coord_nlag(ndim_c + 1, :) = real(time)
+    allocate(blockcoord_nlag(ndim_c + 1, npnts_total))
+    blockcoord_nlag(1:ndim_c, :) = real(blockcoord)
+    blockcoord_nlag(ndim_c + 1, :) = real(blocktime)
     call obj%set_grid_block( &
-      coord4, int(nblockpnt), blockcoord4, real(pointweight), &
+      coord_nlag, int(nblockpnt), blockcoord_nlag, real(pointweight), &
       localnugget=real(localnugget), rangescale=real(rangescale), &
       value_fill=0.0, variance_fill=0.0)
     ierr = int(kriging_ierr(), c_int)
