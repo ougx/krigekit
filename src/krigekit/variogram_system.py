@@ -447,6 +447,8 @@ class VariogramSystem:
         weight_col=None,
         fit_ranges=True,
         fit_nugget=True,
+        monotonic=False,
+        monotonic_weight=1.0,
         inplace=False,
         raw_kwargs=None,
         avg_kwargs=None,
@@ -460,6 +462,14 @@ class VariogramSystem:
         matrix is positive semidefinite.  Ranges are shared across all pairs.
         Use ``sigma_col`` for uncertainty-style residual scaling or
         ``weight_col`` for weighted least squares.
+
+        Pass ``monotonic=True`` to add a soft penalty (scaled by
+        ``monotonic_weight``) that keeps every fitted cross-variogram monotone.
+        Independent per-structure sill matrices can otherwise give a pair
+        opposite-signed cross-sills across structures, producing a
+        non-monotone cross-variogram; the penalty discourages increments that
+        oppose the cross's overall direction.  Auto-variograms are always
+        monotone (non-negative sills) and are unaffected.
         """
         if sigma_col is not None and weight_col is not None:
             raise ValueError("pass either sigma_col or weight_col, not both")
@@ -483,6 +493,15 @@ class VariogramSystem:
         nvar = self.nvar or max(max(k) for k in pairs)
         tri = np.tril_indices(nvar)
         ntri = len(tri[0])
+        h_mono = None
+        if monotonic:
+            _hvals = np.concatenate([
+                np.asarray(avg.loc[:, x_col], dtype=float)
+                for avg in avg_tables.values()
+            ])
+            _hvals = _hvals[np.isfinite(_hvals) & (_hvals > 0.0)]
+            if _hvals.size:
+                h_mono = np.geomspace(_hvals.min(), _hvals.max(), 25)
         init_nugget, init_mats = self._initial_lmc_matrices(template, fit_nugget)
         init_ranges = np.array([comp.a_major for comp in template], dtype=float)
 
@@ -544,6 +563,18 @@ class VariogramSystem:
                         raise ValueError("weights must be finite and positive")
                     r = r * np.sqrt(w)
                 pieces.append(r)
+            if monotonic and h_mono is not None:
+                for _a in range(nvar):
+                    for _b in range(_a + 1, nvar):
+                        g = np.zeros(h_mono.shape[0], dtype=float)
+                        for _k, comp in enumerate(template):
+                            g = g + calc_vgm(comp.vtype, h_mono,
+                                             psill=mats[_k][_a, _b],
+                                             rng=ranges[_k])
+                        total = g[-1] - g[0]
+                        s = 1.0 if total > 0 else (-1.0 if total < 0 else 0.0)
+                        pieces.append(
+                            monotonic_weight * np.maximum(0.0, -s * np.diff(g)))
             return np.concatenate(pieces)
 
         result = least_squares(residual, p0, max_nfev=max_nfev, **kwargs)

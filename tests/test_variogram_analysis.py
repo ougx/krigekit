@@ -1219,6 +1219,50 @@ def test_fit_lmc_enforces_psd_under_invalid_cross():
     assert abs(B[0, 1]) < b12_bad                           # cross was pulled down
 
 
+def test_fit_lmc_monotonic_penalty_enforces_monotone_cross():
+    """A two-structure cross with opposite-signed sills is non-monotone; the
+    unconstrained fit reproduces it, and ``monotonic=True`` forces a monotone
+    (yet still positive-semidefinite) cross-variogram."""
+    h = np.linspace(0.2, 12.0, 60)
+    r_short, r_long = 2.0, 8.0
+    cross_short, cross_long = 0.6, -0.4          # +short then -long -> a bump
+    cross_data = (calc_vgm("sph", h, psill=cross_short, rng=r_short)
+                  + calc_vgm("sph", h, psill=cross_long, rng=r_long))
+    auto = (calc_vgm("sph", h, psill=1.0, rng=r_short)
+            + calc_vgm("sph", h, psill=1.0, rng=r_long))
+
+    def _build():
+        system = VariogramSystem(nvar=2)
+        for a, b in [(1, 1), (2, 2), (1, 2)]:
+            cs, cl = (1.0, 1.0) if a == b else (cross_short, cross_long)
+            system.set_vgm(a, b, vtype="sph", sill=cs, a_major=r_short)
+            system.set_vgm(a, b, vtype="sph", sill=cl, a_major=r_long, append=True)
+        for pair, data in [((1, 1), auto), ((2, 2), auto), ((1, 2), cross_data)]:
+            system.set_avg_vgm(*pair, pd.DataFrame({
+                ("distance", "mean"): h,
+                ("variogram", "mean"): data,
+                ("variogram", "count"): np.ones_like(h),
+            }))
+        return system
+
+    hh = np.linspace(0.1, 12.0, 200)
+
+    free = _build().fit_lmc(fit_nugget=False, fit_ranges=False,
+                            weight_col=("variogram", "count")).target
+    d_free = np.diff(free.vgm[1, 2].variogram(hh))
+    assert d_free.min() < -1e-3 and d_free.max() > 1e-3          # non-monotone
+
+    mono = _build().fit_lmc(fit_nugget=False, fit_ranges=False,
+                            monotonic=True, monotonic_weight=25.0,
+                            weight_col=("variogram", "count")).target
+    d_mono = np.diff(mono.vgm[1, 2].variogram(hh))
+    tol = 2e-3
+    assert np.all(d_mono >= -tol) or np.all(d_mono <= tol)       # monotone
+
+    mats = mono.get_lmc_matrices(include_nugget=False)
+    assert all(np.linalg.eigvalsh(m).min() >= -1e-6 for m in mats)  # still PSD
+
+
 def test_fit_lmc_three_variable_nested_recovers_and_is_psd():
     """3 variables, 2 nested structures: recover both PSD sill matrices."""
     h = np.linspace(0.2, 12.0, 50)

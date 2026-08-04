@@ -915,6 +915,14 @@ and `result.optimizer` is the SciPy result.  `system.fit(method="lmc")` and
 because it fits the requested pairs together while enforcing positive
 semidefinite sill matrices for each nested structure.
 
+Pass `monotonic=True` to keep every fitted cross-variogram monotone.  Because
+each nested structure's sill matrix is fit independently, a pair can otherwise
+receive opposite-signed cross-sills across structures, giving a non-monotone
+cross-variogram.  The constraint adds a soft penalty (scaled by
+`monotonic_weight`) on increments that oppose a cross's overall direction,
+without weakening the positive-semidefinite guarantee; auto-variograms are
+always monotone and are unaffected.
+
 Negative cross-nuggets and cross-sills are valid when the complete
 coregionalization matrix is positive semidefinite. For example, an indicator
 for fine texture can have negative cross-covariance with resistivity while both
