@@ -154,6 +154,7 @@ declaration below.
 
 ### `krige_get_last_error`
 
+```
 ```c
 int krige_get_last_error(char *buffer, int nbuf)
 ```
@@ -716,7 +717,7 @@ Finalizes and deallocates a space-time object and sets `*handle = 0`.
 
 ```c
 int krige_st_initialize(int64_t handle,
-    int ndim, int nvar, int ndrift, int unbias, int nsim,
+    int nvar, int ndrift, int unbias, int nsim,
     int anisotropic_search, int weight_correction,
     int use_old_weight, int store_weight,
     int cross_validation, int write_mat,
@@ -726,8 +727,8 @@ int krige_st_initialize(int64_t handle,
     int seed)
 ```
 
-Initializes a space-time object. Specifies spatial dimension `ndim` (1, 2, or 3);
-observation coordinates include an extra time coordinate at the end.
+Initializes a space-time object.  Spatial dimension is fixed internally at 3;
+observation coordinates include a fourth time coordinate.
 
 ## Space-Time Observations, Gradients, And Model
 
@@ -831,8 +832,7 @@ Sets joint sills for an ST variable pair.
 ```c
 int krige_st_set_grid(int64_t handle,
     int ngrid,
-    int ndim_c,
-    const double *coord,        // [ngrid x ndim_c]
+    const double *coord,        // [ngrid x 3]
     const double *time,         // [ngrid]
     const double *rangescale,   // [ngrid]
     const double *localnugget)  // [ngrid]
@@ -846,12 +846,11 @@ separately.
 ```c
 int krige_st_set_grid_block(int64_t handle,
     int nblocks,
-    int ndim_c,
-    const double *coord,        // [nblocks x ndim_c], block centroids
+    const double *coord,        // [nblocks x 3], block centroids
     const double *time,         // [nblocks]
     const int *nblockpnt,       // [nblocks]
     int npnts_total,
-    const double *blockcoord,   // [npnts_total x ndim_c], subnodes
+    const double *blockcoord,   // [npnts_total x 3], subnodes
     const double *blocktime,    // [npnts_total]
     const double *pointweight,  // [npnts_total]
     const double *rangescale,   // [nblocks]
