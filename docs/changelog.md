@@ -1,6 +1,23 @@
 ﻿# Changelog
 
-## 0.3.2 (unreleased)
+## 0.3.3 (unreleased)
+
+
+## 0.3.2
+
+### Added - Optional monotonicity constraint in fit_lmc
+
+`VariogramSystem.fit_lmc` gains `monotonic` (default `False`) and
+`monotonic_weight`. When enabled, a soft penalty discourages fitted
+cross-variogram increments that oppose each cross's overall direction, keeping
+every fitted cross-variogram monotone while preserving the
+positive-semidefinite (L·Lᵀ) guarantee; auto-variograms are unaffected. The
+default leaves existing behavior unchanged.
+
+### Added - 1-D and 2-D spatial support in SpaceTimeKriging
+
+`SpaceTimeKriging` now supports one- and two-dimensional spatial domains in
+addition to the 3-D case.
 
 ## 0.3.1
 
