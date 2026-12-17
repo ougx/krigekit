@@ -35,6 +35,7 @@ SpaceTimeKriging instance depending on the ``st`` keyword.
 import ctypes
 import os
 import sys
+import warnings
 import numpy as np
 from typing import Optional
 import random
@@ -1383,7 +1384,23 @@ class Kriging:
             in 2D or ``8 * nmax`` in 3D.
             If search anisotropy is enabled, coordinates are rotated and scaled
             according to the anisotropy parameters before sector assignment.
+
+        Notes
+        -----
+        With both ``varying_vgm=True`` and ``anisotropic_search=True``, each
+        block searches with its own variogram's ellipse (from the first
+        non-nugget structure of its auto-variogram), so ``anis1``, ``anis2``,
+        ``azimuth``, ``dip`` and ``plunge`` are ignored and a
+        :class:`UserWarning` is issued if any of them is not the default.
         """
+        if (self.varying_vgm and self.anisotropic_search
+                and (anis1 != 1.0 or anis2 != 1.0 or azimuth != 0.0
+                     or dip != 0.0 or plunge != 0.0)):
+            warnings.warn(
+                "set_search: anis1, anis2, azimuth, dip and plunge are ignored "
+                "with varying_vgm=True and anisotropic_search=True; each "
+                "block's variogram sets its own search ellipse.",
+                UserWarning, stacklevel=2)
         _krige_set_search(_h(self._handle),
             _c_int(ivar),
             _c_double(anis1), _c_double(anis2),
