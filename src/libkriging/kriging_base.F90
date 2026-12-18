@@ -228,6 +228,7 @@ module kriging_base
     real                 :: rotmat(3,3)
     logical              :: need_search = .false.
     logical              :: anisotropic_search = .false.
+    logical              :: varying_search = .false.  ! per-target ellipse from each block's variogram
     logical              :: sector_search = .false.
     logical              :: set_search = .false.
     logical              :: nscore_on = .false.    ! normal-score transform active
@@ -1074,6 +1075,7 @@ contains
       obs%rotmat             = kriging_identity_rotmat3()
       obs%need_search        = .false.
       obs%anisotropic_search = .false.
+      obs%varying_search     = .false.
       obs%set_search         = .false.
       obs%nscore_on          = .false.
       obs%uscore_on          = .false.
@@ -4098,7 +4100,11 @@ contains
         write(buf, "(A,G0)") " Maxdist                : ", sqrt(self%obs(ivar)%maxdist) ; res_str = res_str // trim(buf) // NL
         write(buf, "(A,G0)") " Simple Kriging Mean    : ", self%obs(ivar)%sk_mean    ; res_str = res_str // trim(buf) // NL
         write(buf, "(A,A )") " Required Search        : ", yesno(self%obs(ivar)%need_search) ; res_str = res_str // trim(buf) // NL
-        write(buf, "(A,A )") " Anisotropic Search     : ", yesno(self%obs(ivar)%anisotropic_search) ; res_str = res_str // trim(buf) // NL
+        if (self%obs(ivar)%varying_search) then
+          write(buf, "(A,A )") " Anisotropic Search     : ", "yes (per target)" ; res_str = res_str // trim(buf) // NL
+        else
+          write(buf, "(A,A )") " Anisotropic Search     : ", yesno(self%obs(ivar)%anisotropic_search) ; res_str = res_str // trim(buf) // NL
+        end if
       end do
     end if
 

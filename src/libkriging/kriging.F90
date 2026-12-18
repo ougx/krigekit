@@ -79,6 +79,8 @@ module kriging
     procedure :: finalize
   end type
 
+  private :: target_search_matrix
+
 
 contains
 
@@ -312,6 +314,15 @@ contains
   ! highest spatial correlation are returned rather than nearest Euclidean
   ! neighbours.
   !
+  ! Per-target anisotropic search
+  ! -----------------------------
+  ! If varying_vgm and anisotropic_search are both .true., obs%varying_search
+  ! is set instead: the tree is built from the raw obs%coord, and each target
+  ! searches with its own variogram's ellipse (search_neighbors).  anis1,
+  ! anis2, azimuth, dip and plunge are ignored, obs%anisotropic_search stays
+  ! .false. and obs%rotmat stays the identity.  The variograms are not read
+  ! here, so they may be set or changed after this call.
+  !
   ! If all observations fit within nmax, need_search=.false. and no tree is
   ! built; distances are computed directly in search_neighbors.
   !============================================================================
@@ -401,9 +412,22 @@ contains
         obs%maxdist = maxdist**2
       end if
 
+      !-- Per-target search (varying_vgm + anisotropic_search): the tree holds
+      !   raw coordinates and each target's ellipse comes from its own
+      !   variogram at solve time (search_neighbors).  The search angles and
+      !   ratios passed here are ignored, and the fixed-ellipse path is kept
+      !   off (identity rotmat) so none of its rotations run by accident.
+      !   Variograms are deliberately not read here: they may not be set yet,
+      !   or may change before solve.
+      obs%varying_search = self%varying_vgm .and. self%anisotropic_search
+
       !-- Activate anisotropic search only when there is meaningful anisotropy
       anisotropic_search = (abs(anis1_ - 1.0) > EPSLON .or. abs(anis2_ - 1.0) > EPSLON) &
                            .and. self%anisotropic_search
+      if (obs%varying_search) then
+        anisotropic_search = .false.
+        obs%rotmat = kriging_identity_rotmat3()
+      end if
 
       !-- Determine effective nmax, accounting for SGSIM's extended obs array.
       !   For all variables in SGSIM/joint co-sim, the tree is built on the
@@ -546,6 +570,15 @@ contains
   ! When all obs + prior simulated blocks fit within nmax, the k-d tree
   ! query is skipped and distances are computed directly (rotated_dists).
   !
+  ! Per-target search (obs%varying_search)
+  ! --------------------------------------
+  ! The search matrix M comes from this target's auto-variogram
+  ! vgm(ivar, ivar, iblock) (target_search_matrix).  Tree queries pass the raw
+  ! target plus a kdtree2_metric built from M; rotated_dists takes the raw
+  ! target and M; apply_sector_filter takes the rotated target M*xloc and M.
+  ! maxdist is then a distance along this target's major axis.  Everything
+  ! is kept in local variables (the routine runs in parallel over targets).
+  !
   ! After distance filtering: any neighbour beyond maxdist is dropped.
   !============================================================================
   subroutine search_neighbors(self, ivar, ctx)
@@ -557,6 +590,12 @@ contains
     real                        :: newloc(self%ndim, 1)
     logical, allocatable        :: is_obs(:)
     character(len=*), parameter :: subname = "t_kriging%search_neighbors"
+    !-- per-target search (varying_search) locals
+    logical                     :: vsearch
+    real                        :: vmat(3,3)              ! this target's search matrix M
+    real                        :: qloc(self%ndim)        ! raw target (metric queries, rotated_dists)
+    real                        :: vloc(self%ndim, 1)     ! rotated target M*xloc (sector filter)
+    type(kdtree2_metric)        :: vmetric
 
     !-- Obs group index = ivar (groups 1:nvar map directly to obs variables 1:nvar).
     !-- Sim group index (only dereferenced when nsim > 0, so always in range):
@@ -582,6 +621,15 @@ contains
         newloc = xloc
       end if
 
+      !-- Per-target search: this target's matrix, metric and rotated location
+      vsearch = self%obs(ivar)%varying_search
+      if (vsearch) then
+        vmat = target_search_matrix(self%vgm(ivar, ivar, ctx%iblock), ndim)
+        call kdtree2_set_metric(vmetric, ndim, vmat)
+        qloc = xloc(:, 1)
+        call sub_rotate(vmat, ndim, 1, xloc, vloc)
+      end if
+
       !------------------------------------------------------------------------
       ! SGSIM / joint co-sim neighbour search: obs + prior simulated blocks
       !------------------------------------------------------------------------
@@ -604,19 +652,33 @@ contains
               block
                 integer :: ncand
                 ncand = min(nobs + iblock - 1, (2**ndim) * nmax * 4)
-                call kdtree2_n_nearest_maxidx(self%obs(ivar)%tree, newloc(:,1), ncand, ctx%results, nobs+iblock-1)
-                if (kriging_failed()) return
-                call apply_sector_filter( &
-                  ctx%results, ncand, ndim, nmax, nobs, &
-                  newloc(:,1), obsloc, rotmat, self%obs(ivar)%anisotropic_search, &
-                  maxdist, 0, &
-                  inear, dist, nnear, inearb, distb, nnearb)
+                if (vsearch) then
+                  call kdtree2_n_nearest_maxidx(self%obs(ivar)%tree, qloc, ncand, ctx%results, nobs+iblock-1, vmetric)
+                  if (kriging_failed()) return
+                  call apply_sector_filter( &
+                    ctx%results, ncand, ndim, nmax, nobs, &
+                    vloc(:,1), obsloc, vmat, .true., &
+                    maxdist, 0, &
+                    inear, dist, nnear, inearb, distb, nnearb)
+                else
+                  call kdtree2_n_nearest_maxidx(self%obs(ivar)%tree, newloc(:,1), ncand, ctx%results, nobs+iblock-1)
+                  if (kriging_failed()) return
+                  call apply_sector_filter( &
+                    ctx%results, ncand, ndim, nmax, nobs, &
+                    newloc(:,1), obsloc, rotmat, self%obs(ivar)%anisotropic_search, &
+                    maxdist, 0, &
+                    inear, dist, nnear, inearb, distb, nnearb)
+                end if
               end block
             end if
 
           else if (nmax < nobs + iblock - 1) then
             !-- k-d tree query with max_idx filter: only returns entries < nobs+iblock
-            call kdtree2_n_nearest_maxidx(self%obs(ivar)%tree, newloc(:,1), nmax, ctx%results, nobs+iblock-1)
+            if (vsearch) then
+              call kdtree2_n_nearest_maxidx(self%obs(ivar)%tree, qloc, nmax, ctx%results, nobs+iblock-1, vmetric)
+            else
+              call kdtree2_n_nearest_maxidx(self%obs(ivar)%tree, newloc(:,1), nmax, ctx%results, nobs+iblock-1)
+            end if
             if (kriging_failed()) return
             allocate(is_obs, source = ctx%results(1:nmax)%idx <= nobs)
             nnear              = count(is_obs)
@@ -631,8 +693,14 @@ contains
             nnearb = iblock - 1
             call set_seq(inear(1:nnear), nnear)
             if (nnearb > 0) call set_seq(inearb(1:nnearb), nnearb)
-            dist (1:nnear)  = rotated_dists(rotmat, ndim, newloc(:,1), obsloc(:, 1:nnear))
-            distb(1:nnearb) = rotated_dists(rotmat, ndim, newloc(:,1), self%block%coord(:, 1:nnearb))
+            if (vsearch) then
+              !-- rotated_dists subtracts, then rotates: pass the RAW target
+              dist (1:nnear)  = rotated_dists(vmat, ndim, qloc, obsloc(:, 1:nnear))
+              distb(1:nnearb) = rotated_dists(vmat, ndim, qloc, self%block%coord(:, 1:nnearb))
+            else
+              dist (1:nnear)  = rotated_dists(rotmat, ndim, newloc(:,1), obsloc(:, 1:nnear))
+              distb(1:nnearb) = rotated_dists(rotmat, ndim, newloc(:,1), self%block%coord(:, 1:nnearb))
+            end if
           end if
           call filter_by_maxlag(ctx%inear(:, ig_sim), distb, ctx%nnear(ig_sim), maxdist)
 
@@ -682,18 +750,34 @@ contains
             integer :: dummy_inearb(1)
             real    :: dummy_distb(1)
             ncand = min(nobs, (2**ndim) * nmax * 4)
-            call kdtree2_n_nearest(self%obs(ivar)%tree, newloc(:,1), ncand, ctx%results)
+            if (vsearch) then
+              call kdtree2_n_nearest(self%obs(ivar)%tree, qloc, ncand, ctx%results, vmetric)
+            else
+              call kdtree2_n_nearest(self%obs(ivar)%tree, newloc(:,1), ncand, ctx%results)
+            end if
             if (kriging_failed()) return
             nnear   = 0
             cv_skip = merge(iblock, 0, self%cross_validation)
-            call apply_sector_filter( &
-              ctx%results, ncand, ndim, nmax, huge(0), &
-              newloc(:,1), obsloc, rotmat, self%obs(ivar)%anisotropic_search, &
-              maxdist, cv_skip, &
-              inear, dist, nnear, dummy_inearb, dummy_distb, dummy_nnearb)
+            if (vsearch) then
+              call apply_sector_filter( &
+                ctx%results, ncand, ndim, nmax, huge(0), &
+                vloc(:,1), obsloc, vmat, .true., &
+                maxdist, cv_skip, &
+                inear, dist, nnear, dummy_inearb, dummy_distb, dummy_nnearb)
+            else
+              call apply_sector_filter( &
+                ctx%results, ncand, ndim, nmax, huge(0), &
+                newloc(:,1), obsloc, rotmat, self%obs(ivar)%anisotropic_search, &
+                maxdist, cv_skip, &
+                inear, dist, nnear, dummy_inearb, dummy_distb, dummy_nnearb)
+            end if
           end block
         else if (nmax < nobs) then
-          call kdtree2_n_nearest(self%obs(ivar)%tree, newloc(:,1), nmax, ctx%results)
+          if (vsearch) then
+            call kdtree2_n_nearest(self%obs(ivar)%tree, qloc, nmax, ctx%results, vmetric)
+          else
+            call kdtree2_n_nearest(self%obs(ivar)%tree, newloc(:,1), nmax, ctx%results)
+          end if
           if (kriging_failed()) return
           nnear          = nmax
           inear(1:nnear) = ctx%results(1:nmax)%idx
@@ -702,7 +786,12 @@ contains
           !-- All observations fit: compute distances directly
           nnear = nobs
           call set_seq(inear(1:nnear), nnear)
-          dist(1:nnear) = rotated_dists(rotmat, ndim, newloc(:,1), obsloc(:, 1:nnear))
+          if (vsearch) then
+            !-- rotated_dists subtracts, then rotates: pass the RAW target
+            dist(1:nnear) = rotated_dists(vmat, ndim, qloc, obsloc(:, 1:nnear))
+          else
+            dist(1:nnear) = rotated_dists(rotmat, ndim, newloc(:,1), obsloc(:, 1:nnear))
+          end if
         end if
 
         !-- Cross-validation: exclude the target observation from its own neighbourhood
@@ -1132,6 +1221,40 @@ contains
     call self%finalize_common()      ! frees krige_info (on base) and all shared data
     if (associated(self%vgm)) deallocate(self%vgm)
   end subroutine finalize
+
+
+  !=============================================================================
+  ! target_search_matrix — private helper for per-target search
+  !
+  ! Search matrix M for one target, from its auto-variogram vgm: d2 = |M lag|**2
+  ! with the major axis scaled to 1, so maxdist stays a distance along the
+  ! major axis.  Uses the first structure that is not a nugget and has a
+  ! positive sill (a nugget is often written as vtype="sph", sill=0).  With no
+  ! such structure, or ndim == 1, the search is isotropic (identity).
+  ! M = calc_rotmat(azimuth, dip, plunge, a_minor1/a_major, a_minor2/a_major),
+  ! i.e. aniso%mat * a_major, built from the angles so that it equals the
+  ! matrix set_search builds for the same ellipse.
+  !=============================================================================
+  function target_search_matrix(vgm, ndim) result(m)
+    use vgm_func, only: VGM_NUG
+    type(vgm_struct), intent(in) :: vgm
+    integer,          intent(in) :: ndim
+    real                         :: m(3,3)
+    integer :: is
+
+    m = kriging_identity_rotmat3()
+    if (ndim == 1) return
+    do is = 1, vgm%nstruct
+      associate(s => vgm%structs(is))
+        if (s%vtype_id /= VGM_NUG .and. s%sill > 0.0) then
+          m = calc_rotmat(s%aniso%azimuth, s%aniso%dip, s%aniso%plunge, &
+                          s%aniso%a_minor1 / s%aniso%a_major, &
+                          s%aniso%a_minor2 / s%aniso%a_major)
+          return
+        end if
+      end associate
+    end do
+  end function target_search_matrix
 
 
   !=============================================================================

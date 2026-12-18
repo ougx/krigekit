@@ -35,6 +35,7 @@ SpaceTimeKriging instance depending on the ``st`` keyword.
 import ctypes
 import os
 import sys
+import warnings
 import numpy as np
 from typing import Optional
 import random
@@ -486,7 +487,9 @@ class Kriging:
         nsim : int
             Number of simulations. 0 = kriging only; >0 = SGSIM.
         anisotropic_search : bool
-            Use anisotropic search ellipse for neighbour lookup.
+            Use anisotropic search ellipse for neighbour lookup.  The ellipse
+            is the one passed to :meth:`set_search`, or, with
+            ``varying_vgm=True``, each block's own variogram ellipse.
         weight_correction : bool
             Force kriging weights to be non-negative and sum to 1.
         use_old_weight : bool
@@ -503,6 +506,8 @@ class Kriging:
             Use a different variogram per estimation block (spatially varying
             anisotropy).  When True, call :meth:`set_vgm_block` for each block
             after :meth:`set_grid`.  Defaults to False (single global model).
+            With ``anisotropic_search=True`` each block also searches for
+            neighbours with its own variogram ellipse.
         std_ck : bool
             Co-kriging unbiasedness formulation (only relevant when ``nvar > 1``
             and ``unbias=1``).
@@ -1383,7 +1388,23 @@ class Kriging:
             in 2D or ``8 * nmax`` in 3D.
             If search anisotropy is enabled, coordinates are rotated and scaled
             according to the anisotropy parameters before sector assignment.
+
+        Notes
+        -----
+        With both ``varying_vgm=True`` and ``anisotropic_search=True``, each
+        block searches with its own variogram's ellipse (from the first
+        non-nugget structure of its auto-variogram), so ``anis1``, ``anis2``,
+        ``azimuth``, ``dip`` and ``plunge`` are ignored and a
+        :class:`UserWarning` is issued if any of them is not the default.
         """
+        if (self.varying_vgm and self.anisotropic_search
+                and (anis1 != 1.0 or anis2 != 1.0 or azimuth != 0.0
+                     or dip != 0.0 or plunge != 0.0)):
+            warnings.warn(
+                "set_search: anis1, anis2, azimuth, dip and plunge are ignored "
+                "with varying_vgm=True and anisotropic_search=True; each "
+                "block's variogram sets its own search ellipse.",
+                UserWarning, stacklevel=2)
         _krige_set_search(_h(self._handle),
             _c_int(ivar),
             _c_double(anis1), _c_double(anis2),
