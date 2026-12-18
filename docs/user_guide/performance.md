@@ -165,7 +165,11 @@ hand:
   modifiers are uniform across blocks, every block assembles the *same* system.
   The single always-on slot covers it, so `ncache` collapses to **1**.
 - **Locally-varying variogram** (`varying_vgm=True`) — caching is disabled
-  entirely, so `ncache` collapses to **0**.
+  entirely, so `ncache` collapses to **0**.  Adding `anisotropic_search=True`
+  makes each block search with its own ellipse, which costs more than a
+  search with one fixed ellipse (about 28 µs against 6 µs per block with
+  100,000 observations and `nmax=32`), and more again for steeply tilted or
+  arbitrarily oriented ellipses.
 
 The shrink only ever *lowers* the value you asked for; it never reduces the
 achievable hit rate.  Cross-validation and SGSIM keep the full requested cache

@@ -10,6 +10,13 @@
 !   Intended for sequential Gaussian simulation (SGS) where observations occupy
 !   indices 1..n_obs and grid nodes n_obs+1..n_total, visited in index order.
 !   Original routines and tree_search_record are unchanged.
+!
+! Per-query metric: kdtree2_n_nearest and kdtree2_n_nearest_maxidx accept an
+!   optional kdtree2_metric (built with kdtree2_set_metric).  The tree then
+!   holds raw coordinates, distances are |m (p - q)|**2, and branches are
+!   skipped with an ellipsoid lower bound that stays exact for any matrix
+!   (see kdtree2_set_metric).  Without a metric, behaviour is unchanged.
+!   Used for per-block anisotropic search with varying_vgm.
 module kdtree2_precision_module
 
   integer, parameter :: sp = kind(0.0)

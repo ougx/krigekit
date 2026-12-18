@@ -487,7 +487,9 @@ class Kriging:
         nsim : int
             Number of simulations. 0 = kriging only; >0 = SGSIM.
         anisotropic_search : bool
-            Use anisotropic search ellipse for neighbour lookup.
+            Use anisotropic search ellipse for neighbour lookup.  The ellipse
+            is the one passed to :meth:`set_search`, or, with
+            ``varying_vgm=True``, each block's own variogram ellipse.
         weight_correction : bool
             Force kriging weights to be non-negative and sum to 1.
         use_old_weight : bool
@@ -504,6 +506,8 @@ class Kriging:
             Use a different variogram per estimation block (spatially varying
             anisotropy).  When True, call :meth:`set_vgm_block` for each block
             after :meth:`set_grid`.  Defaults to False (single global model).
+            With ``anisotropic_search=True`` each block also searches for
+            neighbours with its own variogram ellipse.
         std_ck : bool
             Co-kriging unbiasedness formulation (only relevant when ``nvar > 1``
             and ``unbias=1``).

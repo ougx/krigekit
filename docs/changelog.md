@@ -2,6 +2,27 @@
 
 ## 0.3.3 (unreleased)
 
+### Changed - Anisotropic search follows each block's variogram under `varying_vgm`
+
+With both `varying_vgm=True` and `anisotropic_search=True`, each block now
+searches for neighbours using its own variogram's ellipse, taken from the
+first non-nugget structure of its auto-variogram. Previously every block used
+the single ellipse passed to `set_search`, however much the variograms rotated
+or stretched over the grid.
+
+**This changes results** for anyone already using both settings together. In
+this mode `set_search`'s `anis1`, `anis2`, `azimuth`, `dip` and `plunge` are
+ignored, and Python's `Kriging.set_search` warns if any of them is not the
+default. `maxdist` is a distance along each block's major axis. Every other
+combination of settings gives the same results as before.
+
+The k-d tree is built from the raw coordinates and each query carries its own
+metric (`kdtree2_n_nearest` and `kdtree2_n_nearest_maxidx` gain an optional
+`metric` argument). Branches are skipped with a bound that stays exact for any
+ranges, including a vertical range longer than the major range. The search
+costs more than with one fixed ellipse; in a 100,000-point test it took about
+28 µs per block, against 6 µs.
+
 
 ## 0.3.2
 

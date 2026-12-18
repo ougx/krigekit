@@ -42,14 +42,14 @@ declaration below.
 | `ndrift` / `ndrift_c` | Number of external-drift terms; use 0 when no drift is configured.  The `_c` form is the drift width in the supplied buffer and must match `ndrift`. |
 | `unbias` | `1` adds unbiasedness constraints (ordinary kriging/cokriging); `0` selects simple kriging and uses each variable's `sk_mean`. |
 | `nsim` / `nsim_c` | Number of conditional realizations.  `0` selects estimation; a positive value selects simulation.  `_c` is a caller-buffer extent and must equal the configured positive count, except result getters use `max(1, nsim)`. |
-| `anisotropic_search` | Boolean flag enabling rotation and anisotropy scaling for neighbor search. |
+| `anisotropic_search` | Boolean flag enabling rotation and anisotropy scaling for neighbor search.  With `varying_vgm`, each target block searches with its own auto-variogram's ellipse (first non-nugget structure) and the angles and ratios given to `krige_set_search` are ignored. |
 | `weight_correction` | Boolean flag applying the nonnegative, sum-to-one weight correction for a single-variable solve. |
 | `use_old_weight` | Boolean flag reusing previously supplied or stored weights instead of assembling and solving a new system.  It is mutually exclusive with `store_weight` and `pf_cache`. |
 | `store_weight` | Boolean flag retaining computed neighborhoods, weights, and variances for later reuse.  It is mutually exclusive with `use_old_weight`. |
 | `cross_validation` | Boolean flag enabling leave-one-out cross-validation.  It cannot be combined with simulation (`nsim > 0`). |
 | `write_mat` | Boolean debug flag that writes assembled kriging matrices. |
 | `neglect_error` | Boolean flag that continues after a per-block solver failure and records a failed/NaN result instead of aborting the entire solve. |
-| `varying_vgm` | Boolean flag enabling a separate spatial variogram for each target block.  Set models with `krige_set_vgm_block`; factor caching is disabled in this mode. |
+| `varying_vgm` | Boolean flag enabling a separate spatial variogram for each target block.  Set models with `krige_set_vgm_block`; factor caching is disabled in this mode.  Combined with `anisotropic_search`, it also gives each block its own search ellipse. |
 | `std_ck` | Cokriging constraint choice when `nvar > 1` and `unbias=1`: `1` creates one constraint per variable; `0` uses one combined Isaaks--Srivastava constraint plus the legacy local-mean correction. |
 | `verbose` | Boolean flag enabling progress and diagnostic output. |
 | `pf_cache` | Boolean flag enabling the persistent between-solve factorization cache.  It is mutually exclusive with `use_old_weight`. |
@@ -103,10 +103,10 @@ declaration below.
 | `coord1`, `coord2` | Endpoints of each gradient pair.  A pair represents `Z(coord1) - Z(coord2)`; ST rows include time last. |
 | `ngrad` | Number of gradient pairs.  `0` clears gradient constraints for `ivar`; because the ABI still declares pointers, pass valid dummy storage for arrays with `max(ngrad,1)` extent. |
 | `grad_val` | Observed value of `Z(coord1) - Z(coord2)` for each gradient pair. |
-| `anis1` | First search anisotropy ratio (horizontal minor/major); `1.0` is isotropic. |
+| `anis1` | First search anisotropy ratio (horizontal minor/major); `1.0` is isotropic.  `anis1`, `anis2`, `azimuth`, `dip` and `plunge` are used only with `anisotropic_search` and without `varying_vgm`. |
 | `anis2` | Second search anisotropy ratio (vertical/major); `1.0` is isotropic. |
 | `nmax` | Maximum neighbors per variable, or per sector when `sector_search` is enabled.  A negative value preserves the current setting. |
-| `maxdist` | Maximum search distance after configured rotation/scaling.  A negative value preserves the current setting. |
+| `maxdist` | Maximum search distance after configured rotation/scaling, i.e. along the major axis of the search ellipse (each block's own ellipse with `varying_vgm`).  A negative value preserves the current setting. |
 | `sector_search` | Boolean flag partitioning candidates into quadrants (2-D) or octants (3-D) and allowing up to `nmax` neighbors from each sector. |
 
 ### Solve, result, factor-cache, and weight-store arguments
@@ -457,7 +457,9 @@ int krige_set_search(int64_t handle,
 ```
 
 Builds the KD-tree and configures the search neighborhood.  Negative `nmax` or
-`maxdist` keeps the existing value.
+`maxdist` keeps the existing value.  With both `anisotropic_search` and
+`varying_vgm`, the tree holds raw coordinates, each block's ellipse is read from
+its variogram at solve time, and the angle and ratio arguments are ignored.
 
 ## Solve And Results
 

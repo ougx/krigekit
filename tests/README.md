@@ -32,6 +32,7 @@ The test suite is divided into specific modules covering different geostatistica
 | **`test_spacetime_kriging.py`** | 3D + Time kriging (`SpaceTimeKriging`), covering `sum_metric` and `product_sum` models, and spatio-temporal co-kriging. |
 | **`test_sgsim.py`** | Sequential Gaussian Simulation (SGSIM) deterministic reproducibility, seed consistency, and ensemble mean convergence. |
 | **`test_sva.py`** | Spatial Varying Anisotropy (SVA) features, specifically evaluating the impact of `localnugget` and `rangescale` on kriging variance. |
+| **`test_varying_anisotropic_search.py`** | Per-block anisotropic search (`varying_vgm` + `anisotropic_search`) and the fixed-ellipse search, checked neighbour by neighbour against brute force across every search route: plain, `maxdist`, sector, SGSIM, co-kriging, cross-validation and indicator kriging. |
 | **`test_variogram.py`** | Coverage for all parsed variogram types, varying/multi-structure variograms, and exact-match interpolation behavior. |
 | **`test_cross_validation.py`** | Leave-one-out cross-validation (LOO-CV) accuracy, residual distributions, and correlation against pre-computed references. |
 | **`test_sparks_exe.py`** | Subprocess integration tests for the `sparks` CLI. Validates flags, namelist (`-nl`) mode, bounds clamping, and I/O handling. |
@@ -283,6 +284,34 @@ pytest tests/test_api.py::TestInputValidation
 * `test_exact_match_among_non_exact_nodes`: Verifies internal interpolators handle layered exactly-matched and inter-point nodes natively and accurately.
 * `test_exact_match_with_nugget_variogram`: Confirms exact match behavior explicitly overrides generalized nugget behavior isolated at specific evaluation nodes.
 * `test_synthetic_exact_match_all_obs`: Validates entire field sets match perfectly if generated grid coordinates explicitly copy observation coordinates.
+
+### `test_varying_anisotropic_search.py`
+
+These tests compare neighbour sets (`get_weights()["inear"]`) with a brute-force search in NumPy, because wrong neighbours still give plausible-looking maps.
+
+* `test_metric_helper_hand_cases`: Checks the NumPy copy of `calc_rotmat` against hand-worked distances, so the brute-force reference is itself trustworthy.
+* `test_t1_2d_random_azimuth_matches_brute_force`: 2D, 10:1 ranges, a random azimuth per block; every block's neighbours equal brute force.
+* `test_t2_3d_wells_small_dip_matches_brute_force`: 3D wells with 15000:5000:30 ranges and dips of 0–3°.
+* `test_t3_3d_any_orientation_matches_brute_force`: 3D with any azimuth, dip and plunge.
+* `test_t4_vertical_range_longest`: Vertical range 100 times the horizontal; catches plain Euclidean branch skipping, which misses the true neighbours here.
+* `test_t5_2d_with_dip_and_plunge`: 2D with dip and plunge set on the variogram, which uses the upper-left 2×2 block of the 3×3 matrix.
+* `test_t6_same_location_different_azimuth`: Two blocks at the same place with different azimuths get different, correct neighbours.
+* `test_t7_matches_fixed_ellipse_per_target`: Each block re-solved alone with the fixed-ellipse search gives the same neighbours, estimates and variances.
+* `test_t8_isotropic_targets_match_isotropic_search`: Isotropic variograms give the same neighbours with the setting on or off.
+* `test_fixed_ellipse_matches_brute_force`: The existing fixed-ellipse search (`varying_vgm=False`), in 2D and 3D, with and without sectors.
+* `test_t9_maxdist_uses_each_targets_ellipse`: `maxdist` is measured in each block's ellipse, both with a search tree and when all observations fit in `nmax`.
+* `test_t10_sector_search`: Sector search in 2D and 3D with sectors aligned to each block's ellipse.
+* `test_t11_sgsim`: SGSIM neighbours (observations and earlier nodes) equal brute force, with and without sectors.
+* `test_t12_sgsim_direct_route_with_maxdist`: Early SGSIM nodes that skip the tree apply `maxdist` correctly.
+* `test_t13_cokriging_each_variable_its_own_ellipse`: In co-kriging, each variable searches with its own auto-variogram.
+* `test_t14_cross_validation`: Cross-validation excludes the target and finds the right neighbours.
+* `test_t15_indicator_kriging`: `IndicatorKriging` uses the per-block search.
+* `test_t16_nugget_first_structure_is_skipped`: A leading nugget, written as `nug` or as a zero-sill structure, does not set the ellipse.
+* `test_t17_nugget_only_is_isotropic`: A nugget-only variogram gives an isotropic search without error.
+* `test_t18_variograms_read_at_solve_time`: Variograms set or changed after `set_search` are the ones used.
+* `test_t19_search_angles_warn_and_are_ignored`: Search angles passed in this mode raise a `UserWarning` and do not change results.
+* `test_t20_threads_identical`: One thread and several give identical results.
+* `test_t21_later_solves_not_affected`: Later isotropic, fixed-ellipse and space-time solves in the same process are unaffected.
 
 ### `test_weight_store.py`
 
