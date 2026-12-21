@@ -10,6 +10,13 @@
 !   Intended for sequential Gaussian simulation (SGS) where observations occupy
 !   indices 1..n_obs and grid nodes n_obs+1..n_total, visited in index order.
 !   Original routines and tree_search_record are unchanged.
+!
+! Per-query metric: kdtree2_n_nearest and kdtree2_n_nearest_maxidx accept an
+!   optional kdtree2_metric (built with kdtree2_set_metric).  The tree then
+!   holds raw coordinates, distances are |m (p - q)|**2, and branches are
+!   skipped with an ellipsoid lower bound that stays exact for any matrix
+!   (see kdtree2_set_metric).  Without a metric, behaviour is unchanged.
+!   Used for per-block anisotropic search with varying_vgm.
 module kdtree2_precision_module
 
   integer, parameter :: sp = kind(0.0)
@@ -528,7 +535,18 @@ module kdtree2_module
   !
   public :: kdtree2_n_nearest_brute_force, kdtree2_r_nearest_brute_force
   ! brute force of kdtree2_[n|r]_nearest
+  !
+  public :: kdtree2_metric, kdtree2_set_metric
+  ! Optional per-query metric for kdtree2_n_nearest / kdtree2_n_nearest_maxidx:
+  ! distances become |m (p - q)|**2 on a tree built from raw coordinates.
   !----------------------------------------------------------------
+
+  type :: kdtree2_metric
+      ! Per-query search metric.  Fill with kdtree2_set_metric.
+      real(kdkind) :: m(3,3)  = 0.0     ! query metric: d2 = |m (p - q)|**2
+      real(kdkind) :: lam     = 0.0     ! lower bound on the squared smallest stretch
+      real(kdkind) :: slab(3) = 0.0     ! squared distance per squared offset along each tree axis
+  end type kdtree2_metric
 
 
   integer, parameter :: bucket_size = 12
@@ -616,6 +634,8 @@ module kdtree2_module
       type(pq) :: pq
       real(kdkind), pointer :: data(:,:)  ! temp pointer to data
       integer, pointer      :: ind(:)     ! temp pointer to indexes
+      logical               :: use_metric = .false.  ! distances use metric%m (n_nearest only)
+      type(kdtree2_metric)  :: metric                ! copy of the query metric
   end type tree_search_record
 
   private
@@ -1040,15 +1060,23 @@ contains
 
   end subroutine kdtree2_destroy
 
-  subroutine kdtree2_n_nearest(tp,qv,nn,results)
+  subroutine kdtree2_n_nearest(tp,qv,nn,results,metric)
     ! Find the 'nn' vectors in the tree nearest to 'qv' in euclidean norm
     ! returning their indexes and distances in 'indexes' and 'distances'
     ! arrays already allocated passed to this subroutine.
+    !
+    ! With 'metric' (see kdtree2_set_metric), distances are |m (p - qv)|**2
+    ! instead: qv is the unrotated query point and results%dis are squared
+    ! metric distances.
     type (kdtree2), pointer      :: tp
     real(kdkind), target, intent (In)    :: qv(:)
     integer, intent (In)         :: nn
     type(kdtree2_result), target :: results(:)
+    type(kdtree2_metric), intent(in), optional :: metric
 
+    ! sr is saved between queries: always set the flag (pitfall: stale metric)
+    sr%use_metric = present(metric)
+    if (present(metric)) sr%metric = metric
 
     sr%ballsize = huge(1.0)
     sr%qv => qv
@@ -1070,11 +1098,17 @@ contains
        sr%Data => tp%the_data
     endif
     sr%dimen = tp%dimen
+    if (sr%use_metric .and. sr%dimen > 3) then
+       sr%use_metric = .false.
+       call kriging_error('kdtree2_n_nearest', 'a metric needs a tree of dimension 1 to 3')
+       return
+    end if
 
     call validate_query_storage(nn)
     sr%pq = pq_create(results)
 
     call search(tp%root)
+    sr%use_metric = .false.
 
     if (tp%sort) then
        call kdtree2_sort_results(nn, results)
@@ -1428,6 +1462,12 @@ contains
 
        ! we may need to search the second node.
        if (associated(nfarther)) then
+          if (sr%use_metric) then
+             ! metric query: dis is not a metric distance; use the
+             ! ellipsoid lower bound instead of the Euclidean box test
+             if (.not. metric_prune(node, cut_dim, dis)) call search(nfarther)
+             return
+          end if
           ballsize = sr%ballsize
 !          dis=extra**2
           if (dis <= ballsize) then
@@ -1474,6 +1514,173 @@ contains
     endif
     return
   end function dis2_from_bnd
+
+
+  subroutine kdtree2_set_metric(metric, ndim, m)
+    !
+    ! Fill a query metric from a rotation/scaling matrix m, for a tree of
+    ! dimension ndim (1..3).  Only the leading ndim x ndim block of m is used,
+    ! both for distances, d2 = |m(1:ndim,1:ndim) (p - q)|**2, and for the
+    ! branch-skipping bounds, which use the inverse of that block (NOT the
+    ! leading block of the 3x3 inverse; they differ in 2D with dip/plunge).
+    !
+    ! For every point p in a box whose per-axis offsets from q are >= c_k:
+    !   d2 >= lam     * sum_k c_k**2,   lam     = 1 / ||m^-1||_F**2
+    !   d2 >= slab(k) * c_k**2,         slab(k) = 1 / ||row k of m^-1||**2
+    ! (Cauchy-Schwarz on v = m^-1 (m v)).  Both are shrunk by 1e-9 so rounding
+    ! in the inverse cannot make them overestimates.  A (nearly) singular
+    ! block gets lam = slab = 0: nothing is skipped (slow but correct).
+    !
+    type(kdtree2_metric), intent(out) :: metric
+    integer, intent(in)               :: ndim
+    real(kdkind), intent(in)          :: m(3,3)
+    real(kdkind), parameter :: safety  = 1.0 - 1.0e-9
+    real(kdkind), parameter :: sing_tol = 1.0e-12
+    real(kdkind) :: inv(3,3), c(3,3), det, fnorm
+    integer      :: k
+
+    metric%m    = m
+    metric%lam  = 0.0
+    metric%slab = 0.0
+    inv = 0.0
+    if (ndim < 1 .or. ndim > 3) then
+       call kriging_error('kdtree2_set_metric', 'ndim must be 1, 2 or 3')
+       return
+    end if
+    fnorm = sqrt(sum(m(1:ndim,1:ndim)**2))
+
+    select case (ndim)
+    case (1)
+       det = m(1,1)
+       if (abs(det) <= sing_tol * fnorm) return
+       inv(1,1) = 1.0 / det
+    case (2)
+       det = m(1,1)*m(2,2) - m(1,2)*m(2,1)
+       if (abs(det) <= sing_tol * fnorm**2) return
+       inv(1,1) =  m(2,2) / det
+       inv(1,2) = -m(1,2) / det
+       inv(2,1) = -m(2,1) / det
+       inv(2,2) =  m(1,1) / det
+    case (3)
+       ! cofactors c(i,j); inverse = transpose(c) / det
+       c(1,1) =   m(2,2)*m(3,3) - m(2,3)*m(3,2)
+       c(1,2) = -(m(2,1)*m(3,3) - m(2,3)*m(3,1))
+       c(1,3) =   m(2,1)*m(3,2) - m(2,2)*m(3,1)
+       c(2,1) = -(m(1,2)*m(3,3) - m(1,3)*m(3,2))
+       c(2,2) =   m(1,1)*m(3,3) - m(1,3)*m(3,1)
+       c(2,3) = -(m(1,1)*m(3,2) - m(1,2)*m(3,1))
+       c(3,1) =   m(1,2)*m(2,3) - m(1,3)*m(2,2)
+       c(3,2) = -(m(1,1)*m(2,3) - m(1,3)*m(2,1))
+       c(3,3) =   m(1,1)*m(2,2) - m(1,2)*m(2,1)
+       det = m(1,1)*c(1,1) + m(1,2)*c(1,2) + m(1,3)*c(1,3)
+       if (abs(det) <= sing_tol * fnorm**3) return
+       inv = transpose(c) / det
+    end select
+
+    metric%lam = safety / sum(inv(1:ndim,1:ndim)**2)
+    do k = 1, ndim
+       metric%slab(k) = safety / sum(inv(k,1:ndim)**2)
+    end do
+  end subroutine kdtree2_set_metric
+
+
+  logical function metric_prune(node, cut_dim, dcut) result(prune)
+    !
+    ! .true. when no point on the far side of 'node' (split on cut_dim) can be
+    ! inside the current search ellipsoid (squared metric radius sr%ballsize).
+    ! Uses the lower bounds documented in kdtree2_set_metric; c_k is the
+    ! per-axis offset from the query to the box (dcut on the cut axis).
+    !
+    type(tree_node), pointer :: node
+    integer, intent(in)      :: cut_dim
+    real(kdkind), intent(in) :: dcut          ! squared distance to the far side along cut_dim
+    real(kdkind) :: c2, total, bound
+    integer :: i
+    total = 0.0
+    bound = 0.0
+    do i = 1, sr%dimen
+       if (i == cut_dim) then
+          c2 = dcut
+       else
+          c2 = dis2_from_bnd(sr%qv(i), node%box(i)%lower, node%box(i)%upper)
+       end if
+       total = total + c2
+       bound = max(bound, c2 * sr%metric%slab(i))
+    end do
+    prune = max(bound, sr%metric%lam * total) > sr%ballsize
+  end function metric_prune
+
+
+  subroutine process_terminal_node_metric(node, filter_maxidx)
+    !
+    ! Metric version of process_terminal_node / process_terminal_node_maxidx:
+    ! d2 = |m (p - q)|**2 over the leading dimen x dimen block of sr%metric%m.
+    ! The whole sum is formed before comparing with ballsize.  With
+    ! filter_maxidx, points whose original index exceeds sr%max_idx are skipped.
+    !
+    type(tree_node), pointer :: node
+    logical, intent(in)      :: filter_maxidx
+    real(kdkind), pointer    :: qv(:)
+    integer, pointer         :: ind(:)
+    real(kdkind), pointer    :: data(:,:)
+    integer                  :: dimen, i, indexofi, col, max_idx
+    real(kdkind)             :: ballsize, sd, newpri, v1, v2, v3, r1, r2, r3
+    real(kdkind)             :: m(3,3)
+    logical                  :: rearrange
+    type(pq), pointer        :: pqp
+
+    qv       => sr%qv(1:)
+    pqp      => sr%pq
+    dimen    =  sr%dimen
+    ballsize =  sr%ballsize
+    rearrange = sr%rearrange
+    ind      => sr%ind(1:)
+    data     => sr%Data(1:,1:)
+    m        =  sr%metric%m
+    max_idx  =  huge(0)
+    if (filter_maxidx) max_idx = sr%max_idx
+
+    mainloop: do i = node%l, node%u
+       indexofi = ind(i)
+       if (indexofi > max_idx) cycle mainloop
+       if (rearrange) then
+          col = i
+       else
+          col = indexofi
+       end if
+       select case (dimen)
+       case (1)
+          v1 = data(1,col) - qv(1)
+          r1 = m(1,1)*v1
+          sd = r1*r1
+       case (2)
+          v1 = data(1,col) - qv(1)
+          v2 = data(2,col) - qv(2)
+          r1 = m(1,1)*v1 + m(1,2)*v2
+          r2 = m(2,1)*v1 + m(2,2)*v2
+          sd = r1*r1 + r2*r2
+       case default
+          v1 = data(1,col) - qv(1)
+          v2 = data(2,col) - qv(2)
+          v3 = data(3,col) - qv(3)
+          r1 = m(1,1)*v1 + m(1,2)*v2 + m(1,3)*v3
+          r2 = m(2,1)*v1 + m(2,2)*v2 + m(2,3)*v3
+          r3 = m(3,1)*v1 + m(3,2)*v2 + m(3,3)*v3
+          sd = r1*r1 + r2*r2 + r3*r3
+       end select
+       if (sd > ballsize) cycle mainloop
+
+       if (sr%nfound .lt. sr%nn) then
+          sr%nfound = sr%nfound + 1
+          newpri = pq_insert(pqp, sd, indexofi)
+          if (sr%nfound .eq. sr%nn) ballsize = newpri
+       else
+          ballsize = pq_replace_max(pqp, sd, indexofi)
+       endif
+    end do mainloop
+
+    sr%ballsize = ballsize
+  end subroutine process_terminal_node_metric
 
   logical function box_in_search_range(node, sr) result(res)
     !
@@ -1529,6 +1736,11 @@ contains
     ! Notice, making local pointers with an EXPLICIT lower bound
     ! seems to generate faster code.
     ! why?  I don't know.
+    if (sr%use_metric) then
+       ! metric query (kdtree2_n_nearest with metric): checked once per bucket
+       call process_terminal_node_metric(node, .false.)
+       return
+    end if
     qv => sr%qv(1:)
     pqp => sr%pq
     dimen = sr%dimen
@@ -1925,14 +2137,21 @@ contains
   !   call kdtree2_r_nearest_maxidx(tp, qv, r2, nfound, nalloc, results, max_idx=n_obs+k)
   ! -----------------------------------------------------------------------
 
-  subroutine kdtree2_n_nearest_maxidx(tp, qv, nn, results, max_idx)
+  subroutine kdtree2_n_nearest_maxidx(tp, qv, nn, results, max_idx, metric)
     ! Find the 'nn' nearest neighbors to 'qv', considering only points
     ! with original index <= max_idx.
+    ! With 'metric', qv is unrotated and distances are |m (p - qv)|**2
+    ! (see kdtree2_n_nearest).
     type(kdtree2), pointer               :: tp
     real(kdkind), target, intent(in)     :: qv(:)
     integer, intent(in)                  :: nn
     type(kdtree2_result), target         :: results(:)
     integer, intent(in)                  :: max_idx
+    type(kdtree2_metric), intent(in), optional :: metric
+
+    ! sr is saved between queries: always set the flag (pitfall: stale metric)
+    sr%use_metric = present(metric)
+    if (present(metric)) sr%metric = metric
 
     sr%ballsize  = huge(1.0)
     sr%qv        => qv
@@ -1954,11 +2173,17 @@ contains
        sr%Data => tp%the_data
     endif
     sr%dimen = tp%dimen
+    if (sr%use_metric .and. sr%dimen > 3) then
+       sr%use_metric = .false.
+       call kriging_error('kdtree2_n_nearest_maxidx', 'a metric needs a tree of dimension 1 to 3')
+       return
+    end if
 
     call validate_query_storage(nn)
     sr%pq = pq_create(results)
 
     call search_maxidx(tp%root)
+    sr%use_metric = .false.
 
     if (tp%sort) call kdtree2_sort_results(nn, results)
   end subroutine kdtree2_n_nearest_maxidx
@@ -2043,6 +2268,10 @@ contains
        if (associated(ncloser)) call search_maxidx(ncloser)
 
        if (associated(nfarther)) then
+          if (sr%use_metric) then
+             if (.not. metric_prune(node, cut_dim, dis)) call search_maxidx(nfarther)
+             return
+          end if
           ballsize = sr%ballsize
           if (dis <= ballsize) then
              box => node%box(1:)
@@ -2070,6 +2299,11 @@ contains
     logical                     :: rearrange
     type(pq), pointer           :: pqp
 
+    if (sr%use_metric) then
+       ! metric query: same index filter, metric distances
+       call process_terminal_node_metric(node, .true.)
+       return
+    end if
     qv       => sr%qv(1:)
     pqp      => sr%pq
     dimen    =  sr%dimen

@@ -79,6 +79,24 @@ A smaller `nmax` is faster but may reduce accuracy in sparse areas.
 k.set_search(ivar=1, nmax=15, maxdist=50.0)
 ```
 
+### Anisotropic search
+
+By default neighbours are chosen by plain distance.  With
+`Kriging(anisotropic_search=True)`, they are chosen by distance in the
+anisotropy ellipse passed to `set_search` instead, so that more of them lie
+along the continuity direction:
+
+```python
+k = Kriging(ndim=2, nvar=1, anisotropic_search=True)
+# ... set_obs, set_vgm, set_grid ...
+k.set_search(ivar=1, nmax=20, maxdist=80.0,
+             anis1=30.0/80.0, azimuth=30.0)   # usually the variogram's ellipse
+```
+
+`maxdist` is then measured along the major axis.  With per-block variograms
+(`varying_vgm=True`), each block uses its own variogram's ellipse instead; see
+{doc}`spatially_varying_anisotropy`.
+
 ### Sector search
 
 To prevent candidate neighbours from clustering in a single direction (which can happen when data is densely sampled along lines or clusters, leaving other directions unrepresented), you can enable **sector search**.
@@ -88,6 +106,8 @@ When `sector_search=True` is passed to `set_search`, the search space is divided
 - **3D space** (and **Space-Time** kriging): Divided into 8 octants.
 
 Under sector search, `nmax` acts as a limit **per sector** rather than a global limit. The search selects up to `nmax` closest neighbours from each quadrant/octant. This results in a maximum of `4 * nmax` neighbours in 2D, or `8 * nmax` in 3D/ST, ensuring a balanced spatial distribution around the estimation point.
+
+With anisotropic search, the sectors are aligned with the axes of the search ellipse rather than with north and east.
 
 #### Comparison example
 

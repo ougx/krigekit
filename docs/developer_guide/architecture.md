@@ -52,8 +52,13 @@ letting each concrete type define its own covariance and search model.
 `vgm_struct` variograms and implements:
 
 - Spatial grid setup and optional per-block variogram allocation.
-- Spatial search-tree construction in `set_search`.
-- Spatial neighbour search.
+- Spatial search-tree construction in `set_search`.  With a fixed search
+  ellipse the coordinates are rotated and scaled before the tree is built.
+  With `varying_vgm` and `anisotropic_search`, the tree holds raw coordinates.
+- Spatial neighbour search.  In the per-block case, `search_neighbors` builds
+  the block's matrix from its auto-variogram and passes a `kdtree2_metric` with
+  each query; the tree skips branches with an ellipsoid bound that stays exact
+  for any ranges (see `kdtree2_set_metric`).
 - Spatial covariance assembly for the LHS and RHS.
 - Spatial conditional variance.
 

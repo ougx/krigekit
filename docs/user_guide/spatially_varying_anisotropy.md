@@ -127,6 +127,40 @@ est, var = k.get_results()
 Call `set_vgm_block` multiple times for the same block to build a nested
 model.  Product covariance groups are not supported for per-block variograms.
 
+### Searching with the local ellipse
+
+By default the neighbour search is isotropic: each block takes the `nmax`
+observations nearest in plain distance.  With strong anisotropy, many of those
+points lie across the continuity direction and carry little weight, while
+better-correlated points along it are left out.
+
+Pass `anisotropic_search=True` as well, and each block searches with its own
+variogram's ellipse:
+
+```python
+k = Kriging(ndim=2, nvar=1, varying_vgm=True, anisotropic_search=True)
+k.set_obs(ivar=1, coord=obs_coord, value=obs_value)
+k.set_grid(coord=grid_coord)
+# ... set_vgm_block calls as above ...
+k.set_search(ivar=1, nmax=24, maxdist=150.0)
+k.solve()
+```
+
+- The ellipse comes from the first structure of the block's auto-variogram
+  that is not a nugget (a structure with `sill=0` counts as a nugget).  A
+  block with only a nugget searches isotropically.
+- `maxdist` is measured along each block's major axis, so a point on the
+  minor axis must be closer by the ratio of the ranges.
+- In co-kriging, each variable searches with its own auto-variogram.
+- `anis1`, `anis2`, `azimuth`, `dip` and `plunge` passed to `set_search` are
+  ignored in this mode, with a warning.
+- The variograms are read when `solve` runs, so `set_search` may be called
+  before `set_vgm_block`.
+- The search is exact for any ranges, including a vertical range longer than
+  the major range.  It costs more than a search with one fixed ellipse: in a
+  test with 100,000 observations, 10,000 blocks and `nmax=32`, a whole solve
+  took about 0.8 s instead of 0.5 s.  See {doc}`performance`.
+
 ## Block kriging
 
 Both `rangescale` and `localnugget` are also available on `set_grid_block`.
@@ -151,6 +185,7 @@ k.set_grid_block(
 | Local estimation uncertainty changes | `localnugget` |
 | Continuity direction rotates over space | `varying_vgm=True` and `set_vgm_block` |
 | Full per-block variogram parameters | `varying_vgm=True` and `set_vgm_block` |
+| Neighbours chosen along each block's continuity direction | Add `anisotropic_search=True` |
 
 `rangescale` and `localnugget` are usually the best starting point because they
 reuse one global variogram model and only add per-block modifiers.  Use
@@ -165,6 +200,11 @@ really need to vary by location.
 - For `set_vgm_block`, call `set_grid` first and use 1-based block indices.
 - Start with smooth spatial fields for SVA parameters; abrupt changes can
   create sharp changes in variance and weights.
+- With strong anisotropy, turn on `anisotropic_search`; otherwise make sure
+  `nmax` and `maxdist` reach far enough along the longest range.
+- For SGSIM with per-block variograms, use the identity path
+  (`randpath = 1..n`): `set_sim` does not yet reorder per-block variograms
+  along a random path.
 
 ## See also
 
